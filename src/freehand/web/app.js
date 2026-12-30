@@ -4877,7 +4877,7 @@ function drawOpening(data, opened = false) {
 
 // carry: the session is being made for what is in the input (picking a model, sending): the text and the images
 // stay where they are, instead of the input showing the new session's empty draft
-async function openSession(id, carry = false, onOpen) {
+async function openSession(id, { carry = false, onOpen, activityPanel } = {}) {
   window.freehandSuggestions?.leave();
   const focusStart = typeof document === "undefined" ? null : document.activeElement;
   const controller = new AbortController();
@@ -4909,8 +4909,11 @@ async function openSession(id, carry = false, onOpen) {
   view.assetTicket = String(data.asset_ticket);
   scheduleAssetTicket(id, data.asset_ticket_expires_in);
   const switching = view.session !== id;
+  // The drawer may have changed while loading. Keep the original queue only when it's beside the conversation.
+  const reviewing = activityPanel?.checkVisibility();
+  const keepActivity = reviewing && getComputedStyle($("drawer")).position !== "fixed";
+  if ((switching || reviewing) && !keepActivity) closeDrawer();
   if (switching) {
-    closeDrawer();
     if (carry) {
       const from = draftKey();
       delete drafts[from];
@@ -4940,6 +4943,7 @@ async function openSession(id, carry = false, onOpen) {
   const project = data.state.project === undefined ? data.state.cwd : data.state.project;
   loadCommands(project);
   drawSessions();  // A slow or missing folder must not delay the selection.
+  if (keepActivity) dispatchEvent(new Event("freehand-read-change"));
   // A slow project list must not delay the first live reply. Refreshes meanwhile need the new folder too.
   if (project !== view.cwd) {
     const target = view.sessionProject = { path: project };
@@ -5055,7 +5059,7 @@ async function ensureSession(onOpen, selection) {
   if (load !== sessionLoad) return false;                 // navigation while waiting must not redirect this send
   const id = await createSession(selection?.picker);
   if (!id || load !== sessionLoad) return false;   // Navigation must not carry a different conversation's draft.
-  if (!(await openSession(id, true, onOpen))) return false;
+  if (!(await openSession(id, { carry: true, onOpen }))) return false;
   const chosen = selection?.next || view.next || {};
   view.next = null;
   keep("next", null);
