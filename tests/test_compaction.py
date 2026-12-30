@@ -688,6 +688,25 @@ def test_zero_budget_prevents_even_the_first_summary(tmp_path):
         server.close()
 
 
+def test_full_input_length_stop_can_recover_without_summarizing_the_paste(tmp_path):
+    a, _ = agent(tmp_path, context_window=32768, compaction={"enabled": False})
+    paste = "Sample build output\n" * 1200
+    seen = []
+
+    def respond():
+        seen.append(a._compacting)
+        if len(seen) == 1:
+            return {"status": "incomplete", "incomplete_details": {"reason": "length"}, "output": [],
+                    "usage": {"input_tokens": 32768, "output_tokens": 0}}
+        return {"status": "completed", "output": [say("summary" if a._compacting else "finished")]}
+
+    a.call_model = respond
+    assert a.submit(paste) == ("replied", "finished")
+    assert seen == [False, True, False]
+    assert a.items[1] == user(paste)
+    assert a.meta["input_tokens"] == 32768
+
+
 @pytest.mark.parametrize("last", ["ok", "full", "bad_summary", "rejected"])
 def test_context_stop_recovers_from_the_accepted_input(tmp_path, last):
     full = ([anthropic_text("discard me")], "model_context_window_exceeded")

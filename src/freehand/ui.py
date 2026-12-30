@@ -46,7 +46,7 @@ from rich.text import Text
 
 from freehand import (__version__, attachments, brand, cli, connections, export, hooks, inputs, meter, questions,
                       session, style, tui, updates, usercommands)
-from freehand.runtime import auth, osutil, providers
+from freehand.runtime import auth, compaction, osutil, providers
 from freehand.runtime.agent import (PRICING, Agent, Cancelled, SessionBusy, base_model, catalog_pricing,
                                     image_part, plan_signs)
 from freehand.snapshots import SnapshotConflict, SnapshotError, Snapshots, warm_async
@@ -58,6 +58,7 @@ COMMAND_GROUPS = [
     ("Conversation", {
         "/diff": "file changes since your last message (/diff all: since the first; /diff PATH: one file)",
         "/undo": "put the files back as they were before your last message",
+        "/rewind": "go back to before a message (conversation, files or both; also Esc Esc)",
         "/copy": "copy the model's last reply (/copy 2: the one before it; /copy code: a code block in it)",
         "/fork": "copy this conversation into a new session and go on there (also /branch)",
         "/context": "open the model's editable transcript in $EDITOR",
@@ -835,6 +836,15 @@ class Renderer:
         self.c.print(Deferred(lambda: gutter(self.c, Text(CLOSE, style="rule"), text)), no_wrap=True, crop=False)
         self.in_turn = False
 
+    def turn_error(self, status: str, summary: str) -> None:
+        if status == "context_full":
+            message = (f"Context full: {summary}. Use /rewind, select your message, then choose "
+                       "“Restore conversation” to keep your files. Shorten the message and retry. "
+                       "You can also edit the transcript with /context or use /model for a larger window.")
+        else:
+            message = f"{status}: {summary}".rstrip(": ")
+        self.close_turn(Text(message, style="err"))
+
     def lead(self) -> Text:
         """What a line under the thread starts with: the thread while a turn is open, the same room without one."""
         return Text(PIPE + "  ", style="rule") if self.in_turn else Text("  ")
@@ -1392,7 +1402,7 @@ class Renderer:
         elif k == "interrupt":
             self.interrupted()
         elif k == "turn_end" and entry.get("status") not in (None, "replied", "done"):
-            self.close_turn(Text(f"{entry['status']}: {entry.get('summary') or ''}".rstrip(": "), style="err"))
+            self.turn_error(entry["status"], entry.get("summary") or "")
         elif k == "request_user_input" and entry.get("result"):
             self.tool_end(k, entry["args"], entry["result"]["result"])
         elif k == "bash" and entry.get("stopped") and not entry.get("result") and "_truncated" not in entry["args"]:
@@ -1479,7 +1489,7 @@ class Interactive:
         self.prefill = ""
         self.model_cache: dict[tuple[Any, Any], list[str]] = {}
         self.resumed = False
-        self.context_estimate: tuple[float, Any] | None = None
+        self.context_estimate: tuple[float, int, int] | None = None
         self.hold_lock = threading.RLock()
         self.held: list[tuple[str, dict[str, Any]]] | None = None   # events printed after the stage's line
         self.stage_closed = threading.Event()
@@ -1556,7 +1566,8 @@ class Interactive:
         if before is None or not window or t1 is None:
             return False
         after = min(1.0, t1 / window)
-        self.context_estimate = (after, self.agent.meta.get("last_context_tokens"))
+        # A shorter retry can report the same input count as the last accepted request before a rejection.
+        self.context_estimate = (after, self.agent.meta["model_calls"], self.agent.meta["last_context_tokens"])
         if not play or not self.prompt or data.get("viewed") or abs(after - before) <= 0.005:
             return False
         self.held = []
@@ -1654,7 +1665,8 @@ class Interactive:
         return self.renderer.p
 
     def context_level(self) -> float | None:
-        if self.context_estimate and self.context_estimate[1] == self.agent.meta.get("last_context_tokens"):
+        m = self.agent.meta
+        if self.context_estimate and self.context_estimate[1:] == (m["model_calls"], m["last_context_tokens"]):
             return self.context_estimate[0]
         return context_share(self.agent)
 
@@ -2332,21 +2344,19 @@ class Interactive:
         hooks.run_event("post_turn", {"session": self.dir.name, "cwd": str(self.cwd), "status": status,
                                       "elapsed_s": round(elapsed, 1)}, cwd=self.cwd, blocking=False)
         self.status_cmd.trigger()
-        if status == "context_full":
-            self.renderer.close_turn(Text(f"The conversation no longer fits: {summary}. /context opens the transcript so "
-                                          "you can cut it down (the model's own edits work the same way), /new starts a "
-                                          "fresh session, /model can switch to a model with a larger window.", style="err"))
-        elif status not in ("replied", "done"):
-            self.renderer.close_turn(Text(f"{status}: {summary}", style="err"))
+        if status not in ("replied", "done"):
+            self.renderer.turn_error(status, summary)
         else:
             self.renderer.close_turn(Text.assemble(("✓ ", "ok"), (f"Worked for {tui.duration(worked)}", "dim")))
             if not getattr(self, "titling", False) and session.auto_titles():
                 self.titling = True                       # one try per session opened: a failed one is not repeated
                 threading.Thread(target=session.auto_title, args=(self.dir,), name="freehand-title", daemon=True).start()
         self.notify(elapsed, status)
-        window = self.agent.cfg.get("context_window")
-        if window and self.agent.meta["last_context_tokens"] >= 0.85 * window and status != "context_full":
-            self.renderer.notice(f"The context is {100 * self.agent.meta['last_context_tokens'] / window:.0f}% full. "
+        window, used = self.agent.cfg.get("context_window"), self.agent.meta["last_context_tokens"]
+        if window and used >= 0.85 * window and status != "context_full":
+            percent = round(100 * used / window)
+            level = "nearly" if percent == 100 and used < window else f"{percent}%"
+            self.renderer.notice(f"The context is {level} full. "
                                  "The model sees this too and can trim its transcript; /context lets you do it.", "warn")
         return status in ("replied", "done")
 
@@ -2482,11 +2492,13 @@ class Interactive:
             self.agent.cut_items(cut)
             self.agent.save_transcript()
             self.questions.clear()
+            self.agent.meta.update(status="idle", finish_summary=None)
             self.agent.journal("rewind", users=pick)
             self.agent.save_meta()
             self.save_messages(records[:max(pick - offset, 0)])
             self.fresh = self.fresh or cut == 0
             self.context_estimate = None
+            self.context_edited({"tokens_after_est": compaction.context_tokens(self.agent) if cut else 0}, play=False)
             if "code" not in what and changes:
                 self.agent.notes.append("[harness] the user rewound the conversation to before one of their messages; "
                                         f"the files kept the changes made after it: {listing}.")
@@ -2708,7 +2720,9 @@ class Interactive:
         arg = arg.strip()
         if cmd == "/quit":
             return "quit"
-        if cmd == "/undo":
+        if cmd == "/rewind":
+            self.rewind()
+        elif cmd == "/undo":
             self.undo()
         elif cmd == "/help":
             self.help()

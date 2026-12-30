@@ -87,6 +87,38 @@ def test_three_empty_replies_fail_instead_of_reporting_success(tmp_path, upstrea
     assert "Finished." not in json.dumps(transcript(h))
 
 
+@pytest.mark.parametrize("stops, expected", [
+    ([None] * 3, "no final answer"),  # incomplete without incomplete_details
+    (["other"] * 3, "no final answer"),
+    (["completed"] * 3, "no final answer"),
+    (["length", "max_output_tokens", "completed"], "token limit"),
+])
+def test_empty_responses_share_a_retry_limit_and_offer_recovery(tmp_path, stops, expected):
+    def respond(handler, k, body):
+        stop = stops[k] if k < len(stops) else stops[-1]
+        response = {"status": "completed" if stop == "completed" else "incomplete", "output": [],
+                    "usage": {"input_tokens": 8191}}
+        if stop and stop != "completed":
+            response["incomplete_details"] = {"reason": stop}
+        send_json(handler, 200, response)
+
+    paste = "sample log\n" * 2000
+    srv = _Server(respond)
+    try:
+        h, agent = agent_for(tmp_path, srv, {"context_window": 8192, "max_turns": 5})
+        agent.start()
+        status, message = agent.submit(paste)
+    finally:
+        srv.close()
+    assert status == "error" and "context full" not in message.lower()
+    assert expected in message
+    assert "shorten" in message and "/rewind" in message and "Restore conversation" in message
+    assert "keep your files" in message
+    original = [agent.provider.user([{"type": "input_text", "text": paste}])]
+    assert [request["input"] for request in srv.requests] == [original] * 3
+    assert transcript(h) == original and not agent.notes
+
+
 def test_another_tool_resets_the_empty_reply_count(tmp_path):
     srv = FakeChat([{}, {}, {"tool_calls": [("bash", {"command": "echo checked"})]},
                     {}, {}, {"content": "Finished."}])
@@ -122,13 +154,19 @@ def test_an_empty_response_keeps_a_message_delivered_mid_call(tmp_path, monkeypa
     assert agent.take_inbox() == []
 
 
-@pytest.mark.parametrize("kind", ["responses", "chat-json", "chat-stream", "chat-filter-json", "chat-filter-stream"])
+@pytest.mark.parametrize("kind", ["responses", "responses-filter", "chat-json", "chat-stream",
+                                  "chat-filter-json", "chat-filter-stream"])
 def test_explicit_refusals_are_not_retried_as_empty_replies(tmp_path, kind):
     if kind == "responses":
         msg = say("")
         msg["content"] = [{"type": "refusal", "refusal": "Declined."}]
         srv = FakeResponses([[msg]])
         config = {"provider": "openai-responses"}
+    elif kind == "responses-filter":
+        srv = _Server(lambda handler, k, body: send_json(handler, 200, {
+            "status": "incomplete", "incomplete_details": {"reason": "content_filter"},
+            "output": [], "usage": {"input_tokens": 8191}}))
+        config = {"provider": "openai-responses", "context_window": 8192, "max_turns": 5}
     else:
         finish = "content_filter" if "filter" in kind else "stop"
         delta = {} if "filter" in kind else {"refusal": "Declined."}
@@ -150,3 +188,4 @@ def test_explicit_refusals_are_not_retried_as_empty_replies(tmp_path, kind):
         srv.close()
     assert len(srv.requests) == 1 and status == "stopped_refusal" and "declined" in summary
     assert meta(h)["status"] == "stopped_refusal"
+    assert len(transcript(h)) == 1 and not agent.notes

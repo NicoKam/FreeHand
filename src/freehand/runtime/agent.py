@@ -1077,6 +1077,9 @@ class Agent:
         kept in the transcript or run, and the request is not retried or sent to another model. Returns what the
         person is told, or None when the response is not a refusal."""
         details = resp.get("refusal")
+        if (details is None and resp.get("status") == "incomplete"
+                and (resp.get("incomplete_details") or {}).get("reason") == "content_filter"):
+            details = {"type": "content_filter"}
         output = resp.get("output")
         if details is None and isinstance(output, list):
             for item in output:
@@ -2044,7 +2047,7 @@ class Agent:
                 status, summary = "error", f"The turn failed unexpectedly ({type(exc).__name__})."
             self.meta["status"] = "idle" if status in ("replied", "done") else status
             self.meta["finish_summary"] = None if status in ("replied", "done") else summary
-            if status == "error":
+            if status in ("error", "context_full"):
                 self.journal("turn_end", status=status, summary=summary)
             self.save_meta()
             return status, summary
@@ -2062,10 +2065,9 @@ class Agent:
         self.save_meta()
 
     def _context_full(self) -> tuple[str, str]:
-        window = f" of {int(self.cfg['context_window']):,}" if self.cfg.get("context_window") else ""
-        tokens = self.meta["last_context_tokens"]
-        return "context_full", (f"the context no longer fits the model's window{window} tokens "
-                                f"(last request: {tokens:,} tokens before this turn)")
+        window = self.cfg.get("context_window")
+        size = f" of {int(window):,} tokens" if window else ""
+        return "context_full", f"the conversation no longer fits the model's context window{size}"
 
     def run_turn(self, interactive: bool = False) -> tuple[str, str]:
         """Call the model and run its tools until the turn ends; returns (status, summary). A turn ends when the model
@@ -2080,7 +2082,7 @@ class Agent:
         deadline = latest_deadline(self.items) if persistent and not interactive else None
         # Keep session-wide turn numbers while giving each run its own loop budget.
         start_turn = self.meta["turn"]
-        empty_replies = 0
+        empty_replies, hit_token_limit = 0, False
         progress = _progress.Reminder() if self.cfg.get("progress_updates") is True else None
         rollback: tuple[list[dict[str, Any]], bool] | None = None
         while True:
@@ -2220,6 +2222,9 @@ class Agent:
                 self.meta["compaction_usage"] = {**checkpoint, "tokens": m["last_context_tokens"]}
             refused = self.handle_refusal(resp)
             if refused:
+                # Delivered messages already left the inbox. Discard only the model's output, not the user's input.
+                for text in resp.get("_steered") or []:
+                    self._append_user(text)
                 self.save_transcript()
                 self.save_meta()
                 return "stopped_refusal", refused
@@ -2237,7 +2242,13 @@ class Agent:
                 deadline = latest_deadline(new_items) or deadline
                 if not deadline:
                     return "error", "No Persistent deadline returned. Check whether this connection supports it."
-            if _providers.context_exhausted(resp):
+            empty = not calls and not reply.strip()
+            incomplete = resp.get("status") == "incomplete"
+            # Some gateways report only a length stop when the input leaves no room for an answer. Continuing
+            # would just grow the same full prompt. Use measured input, not an estimate or a rounded percentage.
+            window = self.cfg.get("context_window")
+            full_input = empty and incomplete and isinstance(window, int) and 0 < window <= m["last_context_tokens"]
+            if _providers.context_exhausted(resp) or full_input:
                 # A paid, accepted input, but no usable assistant output. Never replay or run a partial call.
                 self.items.extend(item for item in new_items if item.get("role") == "user"
                                   or (persistent and item.get("type") == "reasoning_deadline"))
@@ -2253,10 +2264,13 @@ class Agent:
                         continue
                 return self._context_full()
             rollback = None
-            if not calls and not reply.strip() and resp.get("status") != "incomplete":
-                # A completed API request can still contain no answer. Retry without adding empty assistant turns
-                # or extra harness notes to the context; the trace and usage keep every attempt.
+            # Even an incomplete response has nothing to continue without text or a tool call. Retrying with
+            # cut-off notes would grow the prompt indefinitely, especially when a gateway omits the stop reason.
+            if empty:
                 empty_replies += 1
+                reason = (resp.get("incomplete_details") or {}).get("reason")
+                if incomplete and reason in ("length", "max_tokens", "max_output_tokens"):
+                    hit_token_limit = True
                 kept_new = [item for item in new_items if persistent or item.get("role") == "user"]
                 self.items.extend(kept_new)
                 if prune is not None:  # The retry must honor input removals, but not drop what this response added.
@@ -2266,20 +2280,25 @@ class Agent:
                 self.save_transcript()
                 self.save_meta()
                 if empty_replies >= 3:
-                    return "error", ("the model returned no assistant text or tool calls in 3 consecutive responses; "
-                                     "no final answer was received")
+                    if hit_token_limit:
+                        problem = "the model hit a token limit without answering"
+                    else:
+                        problem = ("the model returned no assistant text or tool calls in 3 consecutive responses; "
+                                   "no final answer was received")
+                    return "error", (f"{problem}. In the terminal, use /rewind and choose “Restore conversation” "
+                                     "to keep your files, then shorten the message and retry.")
                 self.log(f"model returned no assistant text or tool calls; retrying in {RETRY_DELAY_S:g}s "
                          f"({empty_replies}/2)")
                 self.observe("retry", reason="the model sent an empty reply", status=None, wait_s=RETRY_DELAY_S,
                              attempt=empty_replies, max_retries=2, layer="empty")
                 self._sleep(RETRY_DELAY_S)
                 continue
-            empty_replies = 0
+            empty_replies, hit_token_limit = 0, False
             if progress is not None:
                 progress.observe(reply)
             response_start = len(self.items)
             self.items.extend(new_items)
-            if resp.get("status") == "incomplete":
+            if incomplete:
                 self.notes.append(f"[harness] the model response was cut off: {json.dumps(resp.get('incomplete_details'))}")
             if reply:
                 self.journal("assistant", text=reply)
@@ -2335,7 +2354,7 @@ class Agent:
             self.save_meta()
             self.log(self.status_line()[10:] + f" | {len(calls)} tool calls | {len(self.items)} items")
             # A reply cut off by the output limit is not the model's decision to stop: it gets another call.
-            if not calls and resp.get("status") != "incomplete":
+            if not calls and not incomplete:
                 return ("replied" if interactive else "done"), reply
 
 

@@ -1,11 +1,14 @@
 """Context window: from the model list (cached) or the built-in table, in the status line and bar; overflow."""
 from __future__ import annotations
 
+import io
 import json
 from http.server import BaseHTTPRequestHandler
 
 import pytest
+from rich.console import Console
 
+from fake_providers import _Server
 from fakes import FakeAuth, FakeResponses, call, developer_texts, say, load_runtime, make_session, send_json, transcript
 from freehand import session, ui
 from test_runtime import serve
@@ -112,6 +115,150 @@ def test_apple_fm_overflow_is_context_full_and_not_retried(tmp_path, stream):
     assert len(posts) == 1
 
 
+@pytest.mark.parametrize("overflow, used, status, attempts", [
+    ("length", 8192, "context_full", 1),
+    ("rejected", 8192, "context_full", 1),
+    ("empty", 8191, "error", 3),
+])
+def test_large_terminal_paste_can_run_tools_then_rewind_an_overflow(tmp_path, monkeypatch, overflow, used, status,
+                                                                  attempts):
+    log = "PR build: completed sample job successfully\n" * 500
+    first, second = "First log:\n" + log, "Second log:\n" + log
+
+    def respond(handler, k, body):
+        pasted = any(second in (m.get("content") or "") for m in body["messages"])
+        if pasted and overflow == "rejected":
+            return send_json(handler, 400, {"error": {"code": "context_length_exceeded"}})
+        msg = {"role": "assistant", "content": None if pasted else "Ready"}
+        finish = "length" if pasted and overflow == "length" else "stop"
+        if k == 0:
+            finish = "tool_calls"
+            msg["tool_calls"] = [{"id": "write", "type": "function", "function": {
+                "name": "bash", "arguments": json.dumps({"command": "echo done > result.txt"})}}]
+        usage = {"prompt_tokens": used if pasted else 7600, "completion_tokens": 0 if pasted else 5}
+        send_json(handler, 200, {"choices": [{"message": msg, "finish_reason": finish}], "usage": usage})
+
+    def conversation_only(title, rows, **kwargs):
+        if title == "Rewind":
+            return kwargs["initial"]
+        return [label for label, _ in rows].index("Restore conversation")
+
+    srv = _Server(respond)
+    work = tmp_path / "work"
+    work.mkdir()
+    try:
+        cfg = {"api_base": srv.url, "provider": "openai-chat", "model": "fake", "auth": "none",
+               "context_window": 8192, "max_turns": 3}
+        d = session.create(work, interactive=True, overrides=cfg)
+        buf = io.StringIO()
+        app = ui.Interactive(d, work, console=Console(file=buf, width=120))
+
+        def turn(text):
+            app.handle(text)
+            app.worker.join(30)
+            assert not app.busy
+
+        turn(app.on_paste(first) + "check")
+        assert srv.requests[0]["messages"][-1]["content"].endswith(first + " check")
+        assert (work / "result.txt").read_text().strip() == "done"
+        assert app.context_level() == 7600 / 8192
+        turn(app.on_paste(second) + "check")
+        assert len(srv.requests) == 2 + attempts
+        assert app.agent.meta["status"] == status
+        message = " ".join(buf.getvalue().split())
+        assert "/rewind" in message and "Restore conversation" in message and "shorten" in message.lower()
+        if status == "context_full":
+            assert "Context full" in message and "8,192" in message
+        else:
+            assert "no final answer" in message and "nearly full" in message
+            assert "100% full" not in message and "Context full" not in message
+        assert list(ui.export.timeline(d))[-1]["status"] == status
+
+        (work / "result.txt").write_text("keep this edit")
+        monkeypatch.setattr(app, "select", conversation_only)
+        app.handle("/rewind")
+        assert app.prefill == second + " check"
+        assert app.context_level() < 1
+        assert app.agent.meta["status"] == "idle"
+        turn("shorter request")
+        assert app.agent.meta["status"] == "idle" and len(srv.requests) == 3 + attempts
+        assert app.context_level() == 7600 / 8192
+        assert all(e["kind"] != "turn_end" for e in ui.export.timeline(d))
+        assert srv.requests[-1]["messages"][-1]["content"] == "shorter request"
+        assert "Second log:" not in str(srv.requests[-1]) and "First log:" in str(srv.requests[-1])
+        assert (work / "result.txt").read_text() == "keep this edit"
+    finally:
+        srv.close()
+
+
+@pytest.mark.parametrize("window, used", [(None, 8192), (8192, 8191), (8192, 8192), (8192, 8193)])
+def test_an_empty_length_stop_uses_measured_input_not_the_rounded_meter(tmp_path, window, used):
+    h = make_session(tmp_path, "http://127.0.0.1:1", context_window=window, max_turns=2)
+    agent = load_runtime(h).Agent(h)
+    agent.start()
+    replies = iter([{"status": "incomplete", "incomplete_details": {"reason": "max_output_tokens"},
+                     "output": [], "usage": {"input_tokens": used, "output_tokens": 0}},
+                    {"status": "completed", "output": [say("continued")]}])
+    agent.call_model = lambda: next(replies)
+    status, answer = agent.submit("sample log\n" * 3200)
+    if window and used >= window:
+        assert status == "context_full" and agent.meta["model_calls"] == 1
+        assert len(transcript(h)) == 1
+    else:
+        assert (status, answer) == ("replied", "continued")
+
+
+@pytest.mark.parametrize("usage, output", [
+    (None, []),
+    ({"input_tokens": 8191}, []),
+    ({"input_tokens": 8191, "output_tokens": 0}, []),
+    ({"input_tokens": 8191, "output_tokens": 1}, []),
+    ({"input_tokens": 8191, "output_tokens": 1}, [say(" \n")]),
+])
+def test_empty_length_stops_cannot_loop_regardless_of_usage(tmp_path, usage, output):
+    h = make_session(tmp_path, "http://127.0.0.1:1", context_window=8192, max_turns=5)
+    agent = load_runtime(h).Agent(h)
+    agent.start()
+    response = {"status": "incomplete", "incomplete_details": {"reason": "length"}, "output": output}
+    if usage is not None:
+        response["usage"] = usage
+    agent.call_model = lambda: response
+    status, message = agent.submit("sample log\n" * 2000)
+    assert status == "error" and "token limit" in message and "shorten" in message
+    assert "/rewind" in message and "Restore conversation" in message
+    assert agent.meta["model_calls"] == 3 and len(transcript(h)) == 1 and not agent.notes
+
+
+def test_chat_empty_length_stops_retry_the_same_input_and_keep_usage(tmp_path):
+    def respond(handler, k, body):
+        choice = {"message": {"role": "assistant", "content": None}, "finish_reason": "length"}
+        send_json(handler, 200, {"choices": [choice], "usage": {"prompt_tokens": 8191, "completion_tokens": 1}})
+
+    srv = _Server(respond)
+    try:
+        h = make_session(tmp_path, srv.url, provider="openai-chat", auth="none", context_window=8192, max_turns=5)
+        agent = load_runtime(h).Agent(h)
+        agent.start()
+        status, message = agent.submit("sample log\n" * 2000)
+    finally:
+        srv.close()
+    assert status == "error" and "token limit" in message and "/rewind" in message
+    assert len(srv.requests) == 3 and agent.meta["output_tokens"] == 3
+    assert all(r["messages"] == srv.requests[0]["messages"] for r in srv.requests)
+
+
+def test_length_stop_with_partial_output_and_no_usage_still_continues(tmp_path):
+    h = make_session(tmp_path, "http://127.0.0.1:1", context_window=8192, max_turns=2)
+    agent = load_runtime(h).Agent(h)
+    agent.start()
+    replies = iter([{"status": "incomplete", "incomplete_details": {"reason": "length"}, "output": [say("start")]},
+                    {"status": "completed", "output": [say("continued")]}])
+    agent.call_model = lambda: next(replies)
+    assert agent.submit("go") == ("replied", "continued")
+    assert [item["content"][0]["text"] for item in transcript(h) if item.get("role") == "assistant"] == [
+        "start", "continued"]
+
+
 def test_status_bar_shows_used_over_window(tmp_path):
     h = make_session(tmp_path, "http://127.0.0.1:1", context_window=500000, model="gpt-6.1-sol")
     agent = load_runtime(h).Agent(h)
@@ -134,15 +281,19 @@ def test_every_claude_or_gpt_model_with_a_window_has_a_price():
     assert not missing, missing
 
 
-@pytest.mark.parametrize("reason", ["context_window_exceeded", "context_length_exceeded",
-                                    "model_context_window_exceeded"])
-def test_gateway_context_stop_retains_mid_turn_user_input(tmp_path, reason):
+@pytest.mark.parametrize("reason, expected", [
+    ("context_window_exceeded", "context_full"),
+    ("context_length_exceeded", "context_full"),
+    ("model_context_window_exceeded", "context_full"),
+    ("content_filter", "stopped_refusal"),
+])
+def test_gateway_stop_retains_mid_turn_user_input(tmp_path, reason, expected):
     h = make_session(tmp_path, "http://127.0.0.1:1", max_turns=2)
     agent = load_runtime(h).Agent(h)
     agent.start()
     follow = agent.provider.user([{"type": "input_text", "text": "also this"}])
     agent.call_model = lambda: {"status": "incomplete", "incomplete_details": {"reason": reason},
                                 "output": [follow, say("unfinished")], "_steered": ["also this"]}
-    assert agent.submit("first")[0] == "context_full"
+    assert agent.submit("first")[0] == expected
     assert agent.meta["model_calls"] == 1
     assert transcript(h) == [agent.provider.user([{"type": "input_text", "text": "first"}]), follow]
