@@ -767,8 +767,8 @@ code.math.display.m-src { display: block; text-align: left; padding: 8px 12px; b
 #composer .bar #model { display: inline-flex; align-items: center; gap: 5px; color: var(--ink); max-width: 78%; }
 #composer .bar #model :is(.name, .source) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #composer .bar #model .source { color: var(--muted); font-size: var(--text-s); }
-/* a tight bar gives up the branch before the model, and of the model its source before its name */
-#composer .bar .chip.branch { flex-shrink: 1000; min-width: 4.5em; }
+/* In a tight bar the model gives up its source before its name. */
+@container (max-width: 420px) { #composer .bar #model .source { display: none; } }
 #composer .bar #model .name { flex-shrink: 1; }
 #composer .bar #model .source { flex-shrink: 30; min-width: 0; }
 #composer .bar #model .source::before, #composer .bar #model .source + .effort::before { content: "· "; }
@@ -836,15 +836,15 @@ code.math.display.m-src { display: block; text-align: left; padding: 8px 12px; b
 .pop .sub { font-size: var(--text-s); color: var(--faint); padding: 4px 10px 2px; max-width: 320px;
   overflow-wrap: anywhere; }
 /* Keep branch search and actions in reach while the full local branch list scrolls. */
-.pop.branches-menu { width: min(380px, calc(100vw - 16px)); display: flex; flex-direction: column; gap: 4px;
-                     overflow: hidden; }
+.pop.branches-menu { width: min(380px, calc(100vw - 16px)); display: flex; flex-direction: column; gap: 4px; }
 .pop.branches-menu > :not(.branch-list) { flex: none; }
 .pop.branches-menu input { width: 100%; padding: 7px 10px; border: 1px solid transparent;
                           border-radius: var(--radius-m);
                           background: var(--fill); color: var(--ink); font: inherit; font-size: var(--text-m); }
 .pop.branches-menu input:focus { outline: none; border-color: var(--muted); box-shadow: var(--ring);
                                 background: var(--bg); }
-.pop.branches-menu .branch-list { min-height: 0; max-height: 320px; overflow-y: auto; overscroll-behavior: contain; }
+.pop.branches-menu:not(.scroll-all) .branch-list { min-height: 0; max-height: 320px; overflow-y: auto;
+  overscroll-behavior: contain; }
 .pop.branches-menu .empty { color: var(--muted); font-size: var(--text-m); padding: 10px; margin: 0; }
 /* the model chip's panel: a search, the models, the effort */
 .pop.models { width: min(412px, calc(100vw - 16px)); padding: 6px; display: flex; flex-direction: column; gap: 4px; }
@@ -1093,7 +1093,6 @@ dialog.rewind-dialog { width: min(580px, calc(100vw - 32px)); padding: 22px 24px
   #menu { display: inline-flex; }
   #head, #log, #dock { padding-left: 14px; padding-right: 14px; }
   .desktop.mac #head { padding-left: 84px; }          /* clear of the window's buttons */
-  #hint span:last-child { display: none; }
 }
 @media (prefers-reduced-motion: reduce) {
   * { animation: none !important; transition: none !important; }

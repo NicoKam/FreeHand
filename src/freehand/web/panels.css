@@ -11,17 +11,11 @@
 .overview-hint { color: var(--faint); font-size: var(--text-xs); max-width: 100px;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-#composer .bar .chip.branch { max-width: 46%; display: inline-flex; align-items: center; gap: 5px; }
-#composer .bar .chip.branch span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#composer .bar .chip.branch.worktree { color: var(--violet);
+#composer .chip.branch { display: flex; width: fit-content; margin: 6px 0 0 -8px; gap: 5px; }
+#composer .chip.branch span { max-width: 60ch; overflow: hidden; text-overflow: ellipsis; }
+#composer .chip.branch.worktree { color: var(--violet);
   border-color: color-mix(in srgb, var(--violet) 40%, transparent); }
-#composer .bar .chip.branch .i { width: 13px; height: 13px; flex: none; }
-/* a phone's width: the model is named in full, the branch gives way, and where the model comes from is in the picker */
-@container (max-width: 420px) {
-  #composer .bar .chip.branch { flex: 0 1 auto; max-width: 34%; }
-  #composer .bar .chip.branch .i:last-child, #composer .bar #model .source { display: none; }
-  #composer .bar #model { flex: 0 0 auto; max-width: 66%; }
-}
+#composer .chip.branch .i { width: 13px; height: 13px; }
 
 /* The side panel's tabs, in its header where a title would be: one segmented control, as the window's own */
 .drawer-tabs { display: inline-flex; gap: 0; padding: 2px; border-radius: var(--radius-m); background: var(--fill);

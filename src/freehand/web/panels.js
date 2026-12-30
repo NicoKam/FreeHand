@@ -286,7 +286,7 @@
   // ---- the branch, under the message --------------------------------------------------------------------------------
   const branchChip = button("chip branch", "");
   branchChip.setAttribute("aria-haspopup", "dialog");
-  $("attach").after(branchChip);
+  $("composer").append(branchChip);
   function drawBranch() {
     const s = summary;
     const next = view.session ? null : view.nextWorktree;
@@ -300,7 +300,7 @@
       next.branch, next.base || s.branch)
       : s.worktree ? tr("A worktree of $1", short(s.main))
         : tr("The branch the work is on");
-    // a long branch name is cut in the bar: the whole of it is in the hint
+    // a long branch name is cut on the chip: the whole of it is in the hint
     branchChip.title = next ? what : `${label}\n${what}`;
   }
   const suggestBranch = () => {
@@ -370,6 +370,12 @@
     };
     pop.addEventListener("keydown", (event) => {
       if (composing(event) || event.ctrlKey || event.metaKey || event.altKey) return;
+      // Shift+Tab can land on the chip itself, which watchMenu ignores so a click can toggle the menu.
+      if (event.key === "Tab" && event.shiftKey && event.target === pop.querySelector("button, input")) {
+        event.preventDefault();
+        leaveMenu();
+        return;
+      }
       if (event.target !== search && !list.contains(event.target)) return;
       const items = [...list.querySelectorAll("button")], at = items.indexOf(document.activeElement);
       if (event.key === "Enter" && event.target === search) {
@@ -391,13 +397,16 @@
     const box = branchChip.getBoundingClientRect();
     const belowRoom = innerHeight - box.bottom - 16, aboveRoom = box.top - 16;
     const below = belowRoom >= pop.offsetHeight || belowRoom >= aboveRoom;
-    const chrome = pop.offsetHeight - list.offsetHeight;
-    list.style.maxHeight = `${Math.max(0, Math.min(320, (below ? belowRoom : aboveRoom) - chrome))}px`;
+    pop.style.maxHeight = `${below ? belowRoom : aboveRoom}px`;
+    // Scroll the whole menu if wrapped worktree actions leave too little room for even one result.
+    const scrollAll = list.clientHeight < list.firstElementChild.offsetHeight;
+    pop.classList.toggle("scroll-all", scrollAll);
     const place = () => {
-      const left = Math.min(Math.max(box.right - pop.offsetWidth, 8), innerWidth - pop.offsetWidth - 8);
+      const left = Math.min(Math.max(box.left, 8), innerWidth - pop.offsetWidth - 8);
       pop.style.left = `${left}px`;
       pop.style.top = `${below ? box.bottom + 6 : Math.max(box.top - pop.offsetHeight - 6, 8)}px`;
       growFrom(pop, box, left, below);
+      if (scrollAll) search.scrollIntoView({ block: "center" });
     };
     // Filtering keeps the popup attached to the chip, on the same side as the unfiltered list.
     search.addEventListener("input", () => { draw(); place(); });
