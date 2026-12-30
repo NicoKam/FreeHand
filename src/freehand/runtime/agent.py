@@ -755,6 +755,9 @@ def latest_deadline(items: list[dict[str, Any]]) -> dict[str, Any] | None:
 
 PERSISTENT_UNAVAILABLE = "Persistent requires a supported model and an OpenAI Responses API key."
 DEADLINE_EXPIRED = "The Persistent reasoning deadline expired."
+EMPTY_REPLIES = ("the model returned no assistant text or tool calls in 3 consecutive responses; "
+                 "no final answer was received")
+EMPTY_TOKEN_LIMIT = "the model hit a token limit without answering"
 
 
 class Agent:
@@ -1527,7 +1530,8 @@ class Agent:
         pr = pr or {}
         return pr["long"] if pr.get("long") and inp > int(pr.get("long_above") or LONG_CONTEXT_ABOVE) else pr
 
-    def account(self, resp: dict[str, Any], *, keepalive: bool = False) -> None:
+    def account(self, resp: dict[str, Any], *, keepalive: bool = False) -> int:
+        """Record usage and return the input tokens reported for this request (zero if unknown)."""
         u = resp.get("usage") or {}
         inp = int(u.get("input_tokens") or 0)
         cached = int(((u.get("input_tokens_details") or {}).get("cached_tokens")) or 0)
@@ -1567,7 +1571,7 @@ class Agent:
             m["cache_keepalive_cost_usd"] = round(m.get("cache_keepalive_cost_usd", 0.0) + cost, 6)
             self.journal("cache_keepalive", ok=True, hit=hit, input_tokens=inp, cached_tokens=cached,
                          cache_write_tokens=written, output_tokens=out, cost_usd=round(cost, 6) if has_cost else None)
-            return
+            return inp
         m["model_calls"] += 1
         context = resp.get("_provider_context_tokens") if self.cfg.get("provider") == _providers.COPILOT else None
         m["last_context_tokens"] = context if type(context) is int and context > 0 else inp
@@ -1579,6 +1583,7 @@ class Agent:
                      cache_write_tokens=written,
                      output_tokens=out, reasoning_tokens=reasoning, cost_usd=round(cost, 6) if has_cost else None,
                      latency_s=round(float(resp.get("_latency_s") or 0), 1), incomplete=resp.get("incomplete_details"))
+        return inp
 
     def _budget_stop(self) -> str | None:
         limit = self.cfg.get("max_cost_usd")
@@ -2067,7 +2072,10 @@ class Agent:
     def _context_full(self) -> tuple[str, str]:
         window = self.cfg.get("context_window")
         size = f" of {int(window):,} tokens" if window else ""
-        return "context_full", f"the conversation no longer fits the model's context window{size}"
+        # A rejected request has no usage of its own; the last measurement may predate this turn.
+        used = self.meta.get("last_context_tokens")
+        last = f" (last reported context: {used:,} tokens)" if used else ""
+        return "context_full", f"the conversation no longer fits the model's context window{size}{last}"
 
     def run_turn(self, interactive: bool = False) -> tuple[str, str]:
         """Call the model and run its tools until the turn ends; returns (status, summary). A turn ends when the model
@@ -2217,7 +2225,7 @@ class Agent:
             self._edit_tail.clear()
             if resp.get("_steered"):
                 self.steered(list(resp["_steered"]))
-            self.account(resp)
+            input_tokens = self.account(resp)
             if checkpoint is not None:
                 self.meta["compaction_usage"] = {**checkpoint, "tokens": m["last_context_tokens"]}
             refused = self.handle_refusal(resp)
@@ -2247,7 +2255,7 @@ class Agent:
             # Some gateways report only a length stop when the input leaves no room for an answer. Continuing
             # would just grow the same full prompt. Use measured input, not an estimate or a rounded percentage.
             window = self.cfg.get("context_window")
-            full_input = empty and incomplete and isinstance(window, int) and 0 < window <= m["last_context_tokens"]
+            full_input = empty and incomplete and isinstance(window, int) and 0 < window <= input_tokens
             if _providers.context_exhausted(resp) or full_input:
                 # A paid, accepted input, but no usable assistant output. Never replay or run a partial call.
                 self.items.extend(item for item in new_items if item.get("role") == "user"
@@ -2271,7 +2279,9 @@ class Agent:
                 reason = (resp.get("incomplete_details") or {}).get("reason")
                 if incomplete and reason in ("length", "max_tokens", "max_output_tokens"):
                     hit_token_limit = True
-                kept_new = [item for item in new_items if persistent or item.get("role") == "user"]
+                # Standalone reasoning isn't an answer. Only Persistent needs its reasoning and clock across retries.
+                kept_new = [item for item in new_items if item.get("role") == "user"
+                            or (persistent and item.get("type") in ("reasoning", *_providers.Responses.TIMING))]
                 self.items.extend(kept_new)
                 if prune is not None:  # The retry must honor input removals, but not drop what this response added.
                     prune(self.items, transformations, {
@@ -2280,13 +2290,7 @@ class Agent:
                 self.save_transcript()
                 self.save_meta()
                 if empty_replies >= 3:
-                    if hit_token_limit:
-                        problem = "the model hit a token limit without answering"
-                    else:
-                        problem = ("the model returned no assistant text or tool calls in 3 consecutive responses; "
-                                   "no final answer was received")
-                    return "error", (f"{problem}. In the terminal, use /rewind and choose “Restore conversation” "
-                                     "to keep your files, then shorten the message and retry.")
+                    return "error", EMPTY_TOKEN_LIMIT if hit_token_limit else EMPTY_REPLIES
                 self.log(f"model returned no assistant text or tool calls; retrying in {RETRY_DELAY_S:g}s "
                          f"({empty_replies}/2)")
                 self.observe("retry", reason="the model sent an empty reply", status=None, wait_s=RETRY_DELAY_S,

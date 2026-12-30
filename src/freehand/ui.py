@@ -47,8 +47,8 @@ from rich.text import Text
 from freehand import (__version__, attachments, brand, cli, connections, export, hooks, inputs, meter, questions,
                       session, style, tui, updates, usercommands)
 from freehand.runtime import auth, compaction, osutil, providers
-from freehand.runtime.agent import (PRICING, Agent, Cancelled, SessionBusy, base_model, catalog_pricing,
-                                    image_part, plan_signs)
+from freehand.runtime.agent import (EMPTY_REPLIES, EMPTY_TOKEN_LIMIT, PRICING, Agent, Cancelled, SessionBusy,
+                                    base_model, catalog_pricing, image_part, plan_signs)
 from freehand.snapshots import SnapshotConflict, SnapshotError, Snapshots, warm_async
 from freehand.terminal_theme import TerminalTheme
 
@@ -837,12 +837,15 @@ class Renderer:
         self.in_turn = False
 
     def turn_error(self, status: str, summary: str) -> None:
-        if status == "context_full":
-            message = (f"Context full: {summary}. Use /rewind, select your message, then choose "
-                       "“Restore conversation” to keep your files. Shorten the message and retry. "
-                       "You can also edit the transcript with /context or use /model for a larger window.")
-        else:
-            message = f"{status}: {summary}".rstrip(": ")
+        full = status == "context_full"
+        label = "Context full" if full else status
+        message = f"{label}: {summary}".rstrip(": ")
+        if full or (status == "error" and summary in (EMPTY_REPLIES, EMPTY_TOKEN_LIMIT)):
+            action = "Shorten" if full or summary == EMPTY_TOKEN_LIMIT else "Edit"
+            message += (". Use /rewind, select your message, then choose “Restore conversation” "
+                        f"to keep your files. {action} the message and retry.")
+        if full:
+            message += " You can also edit the transcript with /context or use /model for a larger window."
         self.close_turn(Text(message, style="err"))
 
     def lead(self) -> Text:
@@ -1567,7 +1570,8 @@ class Interactive:
             return False
         after = min(1.0, t1 / window)
         # A shorter retry can report the same input count as the last accepted request before a rejection.
-        self.context_estimate = (after, self.agent.meta["model_calls"], self.agent.meta["last_context_tokens"])
+        m = self.agent.meta
+        self.context_estimate = (after, m.get("model_calls", 0), m.get("last_context_tokens", 0))
         if not play or not self.prompt or data.get("viewed") or abs(after - before) <= 0.005:
             return False
         self.held = []
@@ -1666,7 +1670,8 @@ class Interactive:
 
     def context_level(self) -> float | None:
         m = self.agent.meta
-        if self.context_estimate and self.context_estimate[1:] == (m["model_calls"], m["last_context_tokens"]):
+        latest = m.get("model_calls", 0), m.get("last_context_tokens", 0)
+        if self.context_estimate and self.context_estimate[1:] == latest:
             return self.context_estimate[0]
         return context_share(self.agent)
 

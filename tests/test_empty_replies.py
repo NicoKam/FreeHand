@@ -1,4 +1,4 @@
-"""A completed upstream request without an answer must not finish the person's turn."""
+"""An accepted upstream request without an answer must not finish the person's turn."""
 from __future__ import annotations
 
 import json
@@ -83,6 +83,7 @@ def test_three_empty_replies_fail_instead_of_reporting_success(tmp_path, upstrea
     assert context(srv.requests[1], key) == context(srv.requests[2], key) == context(srv.requests[3], key)
     saved = meta(h)
     assert saved["status"] == "error" and "3 consecutive responses" in saved["finish_summary"]
+    assert "/rewind" not in saved["finish_summary"] and "shorten" not in saved["finish_summary"]
     assert saved["bash_calls"] == 1 and saved["model_calls"] == 4
     assert "Finished." not in json.dumps(transcript(h))
 
@@ -93,7 +94,7 @@ def test_three_empty_replies_fail_instead_of_reporting_success(tmp_path, upstrea
     (["completed"] * 3, "no final answer"),
     (["length", "max_output_tokens", "completed"], "token limit"),
 ])
-def test_empty_responses_share_a_retry_limit_and_offer_recovery(tmp_path, stops, expected):
+def test_empty_responses_share_a_retry_limit_and_remember_token_stops(tmp_path, stops, expected):
     def respond(handler, k, body):
         stop = stops[k] if k < len(stops) else stops[-1]
         response = {"status": "completed" if stop == "completed" else "incomplete", "output": [],
@@ -112,11 +113,41 @@ def test_empty_responses_share_a_retry_limit_and_offer_recovery(tmp_path, stops,
         srv.close()
     assert status == "error" and "context full" not in message.lower()
     assert expected in message
-    assert "shorten" in message and "/rewind" in message and "Restore conversation" in message
-    assert "keep your files" in message
+    assert "/rewind" not in message and "shorten" not in message
+    assert ("token limit" in message) == (expected == "token limit")
     original = [agent.provider.user([{"type": "input_text", "text": paste}])]
     assert [request["input"] for request in srv.requests] == [original] * 3
     assert transcript(h) == original and not agent.notes
+
+
+@pytest.mark.parametrize("provider", ["openai-responses", "anthropic"])
+def test_output_limit_during_reasoning_alone_retries_without_an_orphan_assistant(tmp_path, monkeypatch, provider):
+    if provider == "openai-responses":
+        reasoning = {"type": "reasoning", "id": "rs1", "summary": [], "encrypted_content": "enc"}
+        srv = _Server(lambda handler, k, body: send_json(handler, 200, {
+            "status": "incomplete", "incomplete_details": {"reason": "max_output_tokens"}, "output": [reasoning],
+            "usage": {"input_tokens": 1000, "output_tokens": 40, "output_tokens_details": {"reasoning_tokens": 40}}}))
+        config, key = {"provider": provider}, "input"
+    else:
+        monkeypatch.setenv("FH_EMPTY_TEST_KEY", "test-key")
+        srv = FakeAnthropic([([thinking("Still thinking.", "sig")], "max_tokens")] * 3)
+        config = {"provider": provider, "model": "claude-opus-5-5", "auth": "api_key",
+                  "api_key_env": "FH_EMPTY_TEST_KEY"}
+        key = "messages"
+    try:
+        h, agent = agent_for(tmp_path, srv, {**config, "max_turns": 5})
+        agent.start()
+        status, summary = agent.submit("check this")
+    finally:
+        srv.close()
+    assert status == "error" and "token limit" in summary
+    original = [agent.provider.user([{"type": "input_text", "text": "check this"}])]
+    assert [context(request, key) for request in srv.requests] == [original] * 3
+    assert transcript(h) == original and not agent.notes
+    saved = meta(h)
+    assert (saved["model_calls"], saved["input_tokens"], saved["output_tokens"]) == (3, 3000, 120)
+    if provider == "openai-responses":
+        assert saved["reasoning_tokens"] == 120
 
 
 def test_another_tool_resets_the_empty_reply_count(tmp_path):

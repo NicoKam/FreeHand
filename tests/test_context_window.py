@@ -118,6 +118,7 @@ def test_apple_fm_overflow_is_context_full_and_not_retried(tmp_path, stream):
 @pytest.mark.parametrize("overflow, used, status, attempts", [
     ("length", 8192, "context_full", 1),
     ("rejected", 8192, "context_full", 1),
+    ("length", 8191, "error", 3),
     ("empty", 8191, "error", 3),
 ])
 def test_large_terminal_paste_can_run_tools_then_rewind_an_overflow(tmp_path, monkeypatch, overflow, used, status,
@@ -163,14 +164,18 @@ def test_large_terminal_paste_can_run_tools_then_rewind_an_overflow(tmp_path, mo
         assert (work / "result.txt").read_text().strip() == "done"
         assert app.context_level() == 7600 / 8192
         turn(app.on_paste(second) + "check")
-        assert len(srv.requests) == 2 + attempts
+        # Both logs fit in the default 20k-token retained tail. Even forced compaction has no prefix to summarize.
+        assert len(srv.requests) == 2 + attempts and all(r.get("tools") for r in srv.requests)
         assert app.agent.meta["status"] == status
         message = " ".join(buf.getvalue().split())
-        assert "/rewind" in message and "Restore conversation" in message and "shorten" in message.lower()
+        assert "/rewind" in message and "Restore conversation" in message and "keep your files" in message
+        assert ("shorten" in message.lower()) == (overflow != "empty")
+        assert "/rewind" not in app.agent.meta["finish_summary"]
         if status == "context_full":
             assert "Context full" in message and "8,192" in message
         else:
-            assert "no final answer" in message and "nearly full" in message
+            assert ("token limit" if overflow == "length" else "no final answer") in message
+            assert "nearly full" in message
             assert "100% full" not in message and "Context full" not in message
         assert list(ui.export.timeline(d))[-1]["status"] == status
 
@@ -189,6 +194,30 @@ def test_large_terminal_paste_can_run_tools_then_rewind_an_overflow(tmp_path, mo
         assert (work / "result.txt").read_text() == "keep this edit"
     finally:
         srv.close()
+
+
+@pytest.mark.parametrize("usage", [{}, {"usage": {"output_tokens": 1}}])
+def test_missing_input_usage_after_rewind_does_not_reuse_a_full_window(tmp_path, monkeypatch, usage):
+    d = session.create(tmp_path, interactive=True, overrides={"context_window": 8192})
+    app = ui.Interactive(d, tmp_path, console=Console(file=io.StringIO()))
+    agent = app.agent
+    empty = {"status": "incomplete", "incomplete_details": {"reason": "max_output_tokens"}, "output": []}
+    replies = iter([{**empty, "usage": {"input_tokens": 8192}}, {**empty, **usage},
+                    {"status": "completed", "output": [say("done")], "usage": {"input_tokens": 100}}])
+    sent = []
+
+    def respond():
+        sent.append(list(agent.items))
+        return next(replies)
+
+    agent.call_model = respond
+    assert agent.submit("sample log\n" * 2000)[0] == "context_full"
+    monkeypatch.setattr(app, "select", lambda *args, **kwargs: 0)  # only message, Restore conversation
+    app.handle("/rewind")
+    assert not agent.items and app.context_level() == 0
+    assert agent.submit("short") == ("replied", "done")
+    assert len(sent) == 3 and sent[1] == sent[2] == [agent.provider.user([{"type": "input_text", "text": "short"}])]
+    assert app.context_level() == 100 / 8192
 
 
 @pytest.mark.parametrize("window, used", [(None, 8192), (8192, 8191), (8192, 8192), (8192, 8193)])
@@ -224,8 +253,7 @@ def test_empty_length_stops_cannot_loop_regardless_of_usage(tmp_path, usage, out
         response["usage"] = usage
     agent.call_model = lambda: response
     status, message = agent.submit("sample log\n" * 2000)
-    assert status == "error" and "token limit" in message and "shorten" in message
-    assert "/rewind" in message and "Restore conversation" in message
+    assert status == "error" and "token limit" in message and "/rewind" not in message
     assert agent.meta["model_calls"] == 3 and len(transcript(h)) == 1 and not agent.notes
 
 
@@ -242,7 +270,7 @@ def test_chat_empty_length_stops_retry_the_same_input_and_keep_usage(tmp_path):
         status, message = agent.submit("sample log\n" * 2000)
     finally:
         srv.close()
-    assert status == "error" and "token limit" in message and "/rewind" in message
+    assert status == "error" and "token limit" in message and "/rewind" not in message
     assert len(srv.requests) == 3 and agent.meta["output_tokens"] == 3
     assert all(r["messages"] == srv.requests[0]["messages"] for r in srv.requests)
 

@@ -5,8 +5,9 @@ import json
 
 import pytest
 
+from fake_providers import _Server
 from fake_ws import FakeResponsesWS
-from fakes import FakeResponses, call, expected_prompt, load_runtime, make_session, say, transcript
+from fakes import FakeResponses, call, expected_prompt, load_runtime, make_session, say, send_json, transcript
 from freehand import cli, session
 from freehand.runtime import auth, providers
 
@@ -236,3 +237,35 @@ def test_empty_reply_keeps_its_reasoning_when_the_api_reports_removed_input(tmp_
         assert [i for i in retry if i["type"] == "reasoning_deadline"] == [DEADLINE]
     finally:
         server.close()
+
+
+def test_empty_incomplete_retries_keep_clock_reasoning_and_delivered_user_but_not_blanks(tmp_path, monkeypatch):
+    reasoning = {"type": "reasoning", "id": "rs0", "summary": [], "encrypted_content": "enc"}
+    follow = providers.Responses().user([{"type": "input_text", "text": "also this"}])
+
+    def respond(handler, k, body):
+        response = {"status": "incomplete", "incomplete_details": {"reason": "max_output_tokens"},
+                    "output": [say("  \n")], "usage": {"input_tokens": 100, "output_tokens": 2}}
+        if k == 0:
+            agent.queue_message("also this")
+            response["_steered"] = ["also this"]
+            response["output"] = [reasoning, *TIMING, follow, *response["output"]]
+        send_json(handler, 200, response)
+
+    server = _Server(respond)
+    try:
+        h, mod = native(tmp_path, monkeypatch, server.url, max_turns=5)
+        monkeypatch.setattr(mod, "RETRY_DELAY_S", 0)
+        agent = mod.Agent(h)
+        agent.start()
+        status, summary = agent.submit("Verify")
+    finally:
+        server.close()
+    assert status == "error" and "token limit" in summary
+    first, retry, last = server.requests
+    original = agent.provider.user([{"type": "input_text", "text": "Verify"}])
+    assert first["input"] == [original]
+    wire_reasoning = {k: v for k, v in reasoning.items() if k != "id"}
+    assert retry["input"] == last["input"] == [original, wire_reasoning, *TIMING, follow]
+    assert transcript(h) == [original, reasoning, *TIMING, follow] and not agent.take_inbox()
+    assert agent.meta["model_calls"] == 3 and agent.meta["input_tokens"] == 300 and agent.meta["output_tokens"] == 6
