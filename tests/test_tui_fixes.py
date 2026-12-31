@@ -630,17 +630,24 @@ def test_a_backslash_before_the_cursor_starts_a_new_line(tmp_path):
         srv.close()
 
 
+def model_driver(tmp_path, script=()):
+    connection = {"name": "Local", "models": ["gpt-5", "gpt-5-mini"]}
+    return started(tmp_path, script, model="gpt-5", reasoning_effort="xhigh", active_connection="local",
+                   connections={"local": connection})
+
+
 @pytest.mark.parametrize("command", ["/model", "/models"])
 def test_model_commands_open_the_same_picker_or_switch_without_starting_a_turn(tmp_path, command):
     session.set_trust(tmp_path, True)
     project = tmp_path / ".freehand" / "commands"
     project.mkdir(parents=True)
     (project / "models.md").write_text("not a message")
-    (project / "list-models.md").write_text("a longer match must not take Enter")
-    srv, drv = started(tmp_path, [], model="gpt-5")
+    # Keep a longer prefix match: with menu_closed forced to False in _text_changed, Enter on /models
+    # sent this file's text to the fake provider and timed out waiting for the Model picker.
+    (project / "models-local.md").write_text("a longer match must not take Enter")
+    srv, drv = model_driver(tmp_path)
     try:
-        drv.app.models = lambda: ["gpt-5", "gpt-5-mini"]
-        assert [c for c in drv.app.menu_commands() if c.startswith("/mod")] == ["/model"]
+        assert [c for c in drv.app.menu_commands() if c.startswith("/mod")] == ["/model", "/models-local"]
         drv.send(command + "\r")
         asked(drv, "Model")
         drv.send("\x1b")
@@ -656,6 +663,77 @@ def test_model_commands_open_the_same_picker_or_switch_without_starting_a_turn(t
         back(drv)
         assert drv.app.agent.cfg["model"] == session.load_settings()["model"] == "xyz"
         assert drv.app.turns_started == 0
+        drv.quit()
+    finally:
+        srv.close()
+
+
+@pytest.mark.parametrize("command", ["/model", "/models"])
+def test_model_commands_refit_the_saved_effort(tmp_path, isolated_home, command):
+    srv, drv = model_driver(tmp_path)
+    try:
+        efforts = {"127.0.0.1": {"gpt-5": "low high xhigh", "gpt-5-mini": "low high"}}
+        (isolated_home / "models.json").write_text(json.dumps({"efforts": efforts}))
+        assert drv.app.agent.cfg["reasoning_effort"] == session.load_settings()["reasoning_effort"] == "xhigh"
+        drv.send(command + " gpt-5-mini\r")
+        said(drv, "Reasoning effort: xhigh → high")
+        back(drv)
+        saved = session.load_settings()
+        assert drv.app.agent.cfg["model"] == saved["model"] == "gpt-5-mini"
+        assert drv.app.agent.cfg["reasoning_effort"] == saved["reasoning_effort"] == "high"
+        assert saved["connections"]["local"]["config"]["reasoning_effort"] == "high"
+    finally:
+        drv.quit()
+        srv.close()
+
+
+@pytest.mark.parametrize("command", ["/model", "/models"])
+def test_model_commands_wait_for_the_current_turn_and_another_enter(tmp_path, command):
+    release = threading.Event()
+
+    def reply(_):
+        release.wait(20)
+        return [say("done")]
+
+    srv, drv = model_driver(tmp_path, [reply])
+    try:
+        drv.send("work\r")
+        wait_until(lambda: srv.requests, what="the model request")
+        drv.send(command + " gpt-5-mini\r")
+        said(drv, "/model runs once the model is done")
+        wait_until(lambda: drv.app.prompt.buffer.text == "/model gpt-5-mini", what="the command back in the input")
+        assert drv.app.busy and drv.app.turns_started == 1 and not drv.app.queued
+        assert drv.app.agent.cfg["model"] == session.load_settings()["model"] == "gpt-5"
+        release.set()
+        drv.wait_idle()
+        assert drv.app.agent.cfg["model"] == "gpt-5"
+        drv.send("\r")
+        said(drv, "Model: gpt-5-mini")
+        back(drv)
+        assert drv.app.agent.cfg["model"] == session.load_settings()["model"] == "gpt-5-mini"
+        assert drv.app.turns_started == len(srv.requests) == 1
+        drv.quit()
+    finally:
+        release.set()
+        srv.close()
+
+
+@pytest.mark.parametrize("command", ["/model", "/models"])
+def test_model_commands_can_decline_an_unlisted_name(tmp_path, command):
+    srv, drv = model_driver(tmp_path)
+    try:
+        before = session.load_settings()
+        current = drv.app.dir
+        config = (current / "config.json").read_bytes()
+        drv.send(command + " xyz\r")
+        asked(drv, "xyz is not a model this service lists")
+        drv.send("\x1b[B\r")                                              # Keep gpt-5
+        said(drv, "Model: gpt-5")
+        back(drv)
+        assert drv.app.agent.cfg["model"] == "gpt-5" and session.load_settings() == before
+        assert (current / "config.json").read_bytes() == config
+        assert drv.app.dir == current and list(session.sessions_dir().iterdir()) == [current]
+        assert drv.app.turns_started == 0 and not srv.requests and not drv.app.queued
         drv.quit()
     finally:
         srv.close()
