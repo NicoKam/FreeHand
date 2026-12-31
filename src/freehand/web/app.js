@@ -3738,6 +3738,7 @@ async function loadOverview(cwd, current = () => true, refreshSidebar = true) {
     refreshSidebar = JSON.stringify(summary(view.overview)) !== JSON.stringify(summary(data));
   }
   view.overview = data;
+  queueMicrotask(() => dispatchEvent(new Event("freehand-overview")));
   if (view.next?.model && view.next.models_scope !== data.models_scope) {
     delete view.next.model;                          // a draft's model belongs to the connection it was picked on
     delete view.next.models_scope;

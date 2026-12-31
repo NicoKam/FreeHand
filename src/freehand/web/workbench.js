@@ -12,11 +12,14 @@
   if (!languages.has(prefs.language)) prefs.language = "en";
   const label = (key) => { const s = sections.find((s) => s[0] === key); return tr(s[1]); };
   const defaultKeys = { new: "Mod+N", switcher: "Mod+K", settings: "Mod+,", sidebar: "Mod+B",
-    files: "Alt+1", git: "Alt+2", terminal: "Mod+J", tasks: "Alt+4", health: "Alt+5", panel: "Mod+Alt+B" };
+    files: "Alt+1", git: "Alt+2", terminal: "Mod+J", tasks: "Alt+4", health: "Alt+5", panel: "Mod+Alt+B",
+    ...window.freehandQuickSwitcher?.shortcuts };
   let recordingKey = false;
   const syncKeys = () => {
     const keys = { ...defaultKeys, ...recall("freehand.keybindings", {}) };
-    desktop?.setShortcuts?.(keys).catch(() => toast("Native shortcut settings could not be updated."));
+    desktop?.setShortcuts?.(Object.fromEntries(Object.entries(keys)
+      .filter(([id]) => !window.freehandQuickSwitcher?.shortcuts[id])))
+      .catch(() => toast("Native shortcut settings could not be updated."));
     const hint = $("new").querySelector("kbd");
     if (hint) hint.textContent = keys.new.replace("Mod+", MOD);
   };
@@ -2780,7 +2783,8 @@
         const title = { new: tr("New conversation"), switcher: tr("Go anywhere"),
           settings: tr("Settings"), sidebar: tr("Show or hide the sidebar"),
           terminal: tr("Terminal"), panel: tr("Side panel"), files: tr("Files"),
-          git: "Git", tasks: tr("Activity"), health: tr("About") }[id] || label(id);
+          git: "Git", tasks: tr("Activity"), health: tr("About") }[id]
+          || window.freehandQuickSwitcher?.titles[id] || label(id);
         const bind = button(pretty(bindings[id] || fallback), () => {
           bind.textContent = tr("Press keys…");
           bind.classList.add("recording");
@@ -2809,6 +2813,7 @@
         bind.title = tr("Choose, then press the new keys. Esc keeps this one.");
         body.append(card(title, "", bind));
       }
+      window.freehandQuickSwitcher?.settings(body);
       body.append(actions("", button(tr("Restore defaults"), () => { keep("freehand.keybindings", {});
         syncKeys(); open("shortcuts"); }, "quiet-btn")));
     },
@@ -2901,7 +2906,8 @@
     if (event.target.closest?.(".termdock") && !(found && ["terminal", "panel"].includes(found[0]))) return;
     if (found) {
       event.preventDefault(); event.stopImmediatePropagation();
-      const actions = { new: clearSession, switcher: commandPalette, settings: openSettings, sidebar: toggleSide,
+      const actions = { ...window.freehandQuickSwitcher?.actions, new: clearSession, switcher: commandPalette,
+        settings: openSettings, sidebar: toggleSide,
         terminal: () => window.freehandPanels?.terminal.toggle(), panel: () => window.freehandPanels?.togglePanel() };
       if (actions[found[0]]) actions[found[0]](); else open(found[0]);
     } else if (Object.values(defaultKeys).includes(combo)) {
