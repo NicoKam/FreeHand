@@ -630,6 +630,54 @@ def test_a_backslash_before_the_cursor_starts_a_new_line(tmp_path):
         srv.close()
 
 
+@pytest.mark.parametrize("command", ["/model", "/models"])
+def test_model_commands_open_the_same_picker_or_switch_without_starting_a_turn(tmp_path, command):
+    session.set_trust(tmp_path, True)
+    project = tmp_path / ".freehand" / "commands"
+    project.mkdir(parents=True)
+    (project / "models.md").write_text("not a message")
+    (project / "list-models.md").write_text("a longer match must not take Enter")
+    srv, drv = started(tmp_path, [], model="gpt-5")
+    try:
+        drv.app.models = lambda: ["gpt-5", "gpt-5-mini"]
+        assert [c for c in drv.app.menu_commands() if c.startswith("/mod")] == ["/model"]
+        drv.send(command + "\r")
+        asked(drv, "Model")
+        drv.send("\x1b")
+        back(drv)
+        drv.send(command + " gpt-5-mini\r")
+        said(drv, "Model: gpt-5-mini")
+        back(drv)
+        assert drv.app.agent.cfg["model"] == session.load_settings()["model"] == "gpt-5-mini"
+        drv.send(command + " xyz\r")
+        asked(drv, "xyz is not a model this service lists")
+        drv.send("\r")                                                    # Use xyz anyway
+        said(drv, "Model: xyz")
+        back(drv)
+        assert drv.app.agent.cfg["model"] == session.load_settings()["model"] == "xyz"
+        assert drv.app.turns_started == 0
+        drv.quit()
+    finally:
+        srv.close()
+
+
+def test_models_is_reserved_for_skills_without_changing_older_aliases(tmp_path, isolated_home):
+    session.set_trust(tmp_path, True)
+    for root, name in [(tmp_path / ".freehand", "models"), (isolated_home, "branch")]:
+        skill = root / "skills" / name
+        skill.mkdir(parents=True)
+        (skill / "SKILL.md").write_text(f"---\nname: {name}\ndescription: example\n---\nSteps\n")
+    srv, drv = started(tmp_path, [[say("ok")]])
+    try:
+        assert "/models" not in drv.app.menu_commands() and "/branch" in drv.app.prompt.skills
+        drv.turn("compare /models with /branch please")
+        drv.quit()
+    finally:
+        srv.close()
+    sent = json.dumps(srv.requests[0]["input"])
+    assert "Use the `models` skill" not in sent and "Use the `branch` skill" in sent
+
+
 def test_the_model_picker_takes_a_name_it_does_not_list(tmp_path):
     srv, drv = started(tmp_path, [])
     try:

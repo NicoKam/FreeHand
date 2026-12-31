@@ -392,6 +392,40 @@ def say(controller, text):
     controller.observe("stream", {"event": "response.output_text.delta", "data": {"delta": text}})
 
 
+def test_model_commands_run_on_enter_and_report_errors_without_starting_a_session(page):
+    page.eval("view.commands.push({name: 'models-local'}); input.focus()")
+    for command in ("/model", "/models"):
+        page.call("Input.insertText", {"text": command})
+        ui.key(page, "Enter")
+        page.wait_for("Boolean(document.querySelector('.pop.models'))")
+        assert page.eval("input.value") == ""
+        page.eval("closeMenus(); input.focus()")
+
+    page.call("Input.insertText", {"text": "/model unlisted"})
+    ui.key(page, "Enter")
+    assert page.eval("!input.value && !view.session && view.next.model === 'unlisted'")
+    page.eval("chooseModel = name => { if (name === 'bad') throw new Error('Invalid model'); "
+              "return Promise.reject(new Error('Not saved')); }")
+    for command, error in [("/models bad", "Invalid model"), ("/model other", "Not saved")]:
+        page.call("Input.insertText", {"text": command})
+        ui.key(page, "Enter")
+        page.wait_for(f"!$('notice').hidden && $('notice').textContent.includes('{error}')")
+        assert page.eval("!input.value && !view.session && !view.sending")
+
+
+def test_model_command_keeps_an_unlisted_name_pending_until_the_turn_ends(page, queued_session):
+    before = queued_session.agent.cfg["model"]
+    page.eval("input.focus()")
+    page.call("Input.insertText", {"text": "/models  custom  model "})
+    ui.key(page, "Enter")
+    page.wait_for("view.state.pending?.model === 'custom  model'")
+    assert queued_session.agent.cfg["model"] == before and not queued_session.queued
+    with queued_session.lock:
+        queued_session._finish_work()
+    page.wait_for("!view.state.busy && view.state.model === 'custom  model'")
+    assert session.load_settings()["model"] == "custom  model"
+
+
 def test_model_chip_distinguishes_pending_effort_from_the_current_turn(page, queued_session):
     effort = "document.querySelector('#model .effort').textContent"
     current = page.eval(effort)
