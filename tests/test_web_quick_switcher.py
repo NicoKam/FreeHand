@@ -61,11 +61,11 @@ def test_preferences_limits_rolling_window_and_status_precedence():
                   "r.sync(rows,null,{limit:2},now+8*86400000); return [a,r.history];") == [["a", "b"], []]
     assert policy("return [indicator({question:true,running:true,children:2,unread:true}),"
                   "indicator({children:1,unread:true}),indicator({unread:true}),indicator()];") == [
-        {"state": "warning", "label": "等待回答 · 2 个子代理运行中"},
-        {"state": "running", "label": "1 个子代理运行中"},
-        {"state": "unread", "label": "已完成，未读"}, {"state": "idle", "label": "空闲"}]
+        {"state": "warning", "label": "Waiting for answer · 2 subagents running"},
+        {"state": "running", "label": "1 subagents running"},
+        {"state": "unread", "label": "Completed, unread"}, {"state": "idle", "label": "Idle"}]
     assert policy("return [relativeTime(NaN,now),relativeTime(now+1000,now),"
-                  "relativeTime(now-3600000,now),relativeTime(now-86400000,now)];") == ["", "刚刚", "1 小时前", "1 天前"]
+                  "relativeTime(now-3600000,now),relativeTime(now-86400000,now)];") == ["", "Just now", "1 hours ago", "1 days ago"]
 
 
 def fake_catalog(page):
@@ -135,7 +135,7 @@ def test_existing_pickers_and_merged_shortcut_settings(page):
     assert page.eval("picked[1][0]") == "model"
     ui.key(page, "O", modifiers=12)
     assert page.eval("picked.length") == 2
-    page.eval("void openSettings('shortcuts')")
+    page.eval("freehandLanguage('zh'); void openSettings('shortcuts')")
     page.wait_for("Boolean(document.querySelector('.recent-setting'))")
     assert "选择工作区" in page.eval("$('dialog').textContent")
     assert "切换模型" in page.eval("$('dialog').textContent")

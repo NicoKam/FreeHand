@@ -1941,4 +1941,33 @@ export default {
   "Remove worktree?": "Supprimer l’arbre de travail ?",
   "Remove skill?": "Supprimer la compétence ?",
   "restored": "Restauration effectuée",
+  "Select workspace": "Select workspace",
+  "Switch model": "Switch model",
+  "Recent conversations": "Recent conversations",
+  "Tab next · Shift+Tab previous · Release Ctrl to switch · Esc cancel":
+    "Tab next · Shift+Tab previous · Release Ctrl to switch · Esc cancel",
+  "Recent conversation switching": "Recent conversation switching",
+  "Ctrl+Tab / Ctrl+Shift+Tab switches recent conversations, ordered by visits.":
+    "Ctrl+Tab / Ctrl+Shift+Tab switches recent conversations, ordered by visits.",
+  "Maximum recent conversations": "Maximum recent conversations",
+  "$1 days": "$1 days",
+  "No time limit": "No time limit",
+  "Recent time window": "Recent time window",
+  "Enable animations (also respects reduced motion)": "Enable animations (also respects reduced motion)",
+  "$1 subagents running": "$1 subagents running",
+  "Waiting for answer": "Waiting for answer",
+  "Completed, unread": "Completed, unread",
+  "Just now": "Just now",
+  "$1 minutes ago": "$1 minutes ago",
+  "$1 hours ago": "$1 hours ago",
+  "$1 days ago": "$1 days ago",
+  "This turn": "This turn",
+  "Next turn": "Next turn",
+  "For the current turn: waiting for the model to read it; not necessarily immediate.":
+    "For the current turn: waiting for the model to read it; not necessarily immediate.",
+  "For the next turn: sent after the current turn finishes.":
+    "For the next turn: sent after the current turn finishes.",
+  "Waiting to send": "Waiting to send",
+  "Waiting to be sent; the service did not provide a message mode.":
+    "Waiting to be sent; the service did not provide a message mode.",
 };

@@ -1627,6 +1627,32 @@
     "Remove worktree?": "移除工作树？",
     "Remove skill?": "移除技能？",
     "restored": "已恢复",
+    "Select workspace": "选择工作区",
+    "Switch model": "切换模型",
+    "Recent conversations": "最近会话",
+    "Tab next · Shift+Tab previous · Release Ctrl to switch · Esc cancel":
+      "Tab 下一个 · Shift+Tab 上一个 · 松开 Ctrl 切换 · Esc 取消",
+    "Recent conversation switching": "最近会话切换",
+    "Ctrl+Tab / Ctrl+Shift+Tab switches recent conversations, ordered by visits.":
+      "Ctrl+Tab / Ctrl+Shift+Tab 切换最近会话；按访问顺序排列。",
+    "Maximum recent conversations": "最多保留会话数",
+    "$1 days": "$1 天",
+    "No time limit": "不限时间",
+    "Recent time window": "最近时间范围",
+    "Enable animations (also respects reduced motion)": "启用动画（同时遵循系统减少动态效果设置）",
+    "$1 subagents running": "$1 个子代理运行中",
+    "Waiting for answer": "等待回答",
+    "Completed, unread": "已完成，未读",
+    "Just now": "刚刚",
+    "$1 minutes ago": "$1 分钟前",
+    "$1 hours ago": "$1 小时前",
+    "$1 days ago": "$1 天前",
+    "This turn": "当前轮补充",
+    "Next turn": "下一轮队列",
+    "For the current turn: waiting for the model to read it; not necessarily immediate.": "补充当前轮：等待模型读取，不保证立即生效。",
+    "For the next turn: sent after the current turn finishes.": "下一轮队列：当前轮结束后发送。",
+    "Waiting to send": "等待发送",
+    "Waiting to be sent; the service did not provide a message mode.": "等待发送；当前服务未提供消息类型。",
   };
 
   // Match preformatted UI labels only. New dynamic labels should use tr(key, ...values) directly.

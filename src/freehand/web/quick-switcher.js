@@ -1,10 +1,11 @@
 // A small adapter to Freehand's own pickers, state, and settings; no agent context or desktop changes.
 "use strict";
 (() => {
-  const { Recent, preferences, indicator, relativeTime } = FreehandRecentSessions;
+  const { Recent, preferences, indicator, relativeTime, text } = FreehandRecentSessions;
   const HISTORY = "freehand.recent-sessions.v1", PREFS = "freehand.recent-sessions.preferences";
   const shortcuts = { workspace: "Mod+Shift+O", modelPicker: "Mod+Shift+M" };
-  const titles = { workspace: "选择工作区", modelPicker: "切换模型" };
+  const titles = { get workspace() { return text("Select workspace"); },
+    get modelPicker() { return text("Switch model"); } };
   const recent = new Recent(recall(HISTORY, []), ids => keep(HISTORY, ids));
   let fullCatalog = null, refreshing = false, refreshAgain = false, overlay = null, previousFocus = null;
   let minuteTimer = null;
@@ -81,13 +82,13 @@
       overlay.addEventListener("mousedown", event => { if (event.target === overlay) cancel(); });
       const card = el("section", "recent-card");
       card.setAttribute("role", "dialog"); card.setAttribute("aria-modal", "true");
-      card.setAttribute("aria-label", "最近会话"); card.tabIndex = -1;
+      card.setAttribute("aria-label", text("Recent conversations")); card.tabIndex = -1;
       const head = el("header", "recent-head");
-      head.append(el("b", "", "最近会话"), el("kbd", "", "Ctrl+Tab"));
+      head.append(el("b", "", text("Recent conversations")), el("kbd", "", "Ctrl+Tab"));
       const list = el("div", "recent-list"); list.setAttribute("role", "listbox");
-      list.setAttribute("aria-label", "最近会话");
+      list.setAttribute("aria-label", text("Recent conversations"));
       card.append(head, list, el("footer", "recent-foot",
-        "Tab 下一个 · Shift+Tab 上一个 · 松开 Ctrl 切换 · Esc 取消"));
+        text("Tab next \u00b7 Shift+Tab previous \u00b7 Release Ctrl to switch \u00b7 Esc cancel")));
       overlay.append(card); document.body.append(overlay); card.focus({ preventScroll: true });
       minuteTimer = setInterval(render, 60000);
     }
@@ -105,9 +106,9 @@
       if (Number.isFinite(row.updatedAt)) time.title = new Date(row.updatedAt).toLocaleString();
       const meta = el("span", "recent-meta");
       if (row.workspace) meta.append(el("span", "", `${row.workspace} · `));
-      meta.append(time); copy.append(el("span", "recent-title", row.title?.trim() || "新对话"), meta);
+      meta.append(time); copy.append(el("span", "recent-title", row.title?.trim() || text("New conversation")), meta);
       button.append(dot, copy);
-      if (row.id === recent.current) button.append(el("span", "recent-badge", "当前"));
+      if (row.id === recent.current) button.append(el("span", "recent-badge", text("Current")));
       button.addEventListener("mousedown", event => {
         if (event.button !== 0 && !(event.button === 2 && event.ctrlKey)) return;
         event.preventDefault(); event.stopPropagation(); choose(row.id);
@@ -125,30 +126,31 @@
     modelPicker() { $("model")?.click(); },
   };
   function settings(body) {
-    const heading = el("h3", "", "最近会话切换");
+    const heading = el("h3", "", text("Recent conversation switching"));
     const options = prefs();
     const field = (title, control) => {
       const row = el("label", "recent-setting"); row.append(el("span", "", title), control); body.append(row);
     };
     const save = () => { keep(PREFS, options); sync(); };
-    body.append(heading, el("p", "lede", "Ctrl+Tab / Ctrl+Shift+Tab 切换最近会话；按访问顺序排列。"));
+    body.append(heading, el("p", "lede",
+      text("Ctrl+Tab / Ctrl+Shift+Tab switches recent conversations, ordered by visits.")));
     const limit = el("input"); limit.type = "number"; limit.min = "2"; limit.max = "50";
     limit.value = String(options.limit);
     limit.addEventListener("change", () => {
       options.limit = preferences({ limit: Number(limit.value) }).limit; limit.value = String(options.limit); save();
     });
-    field("最多保留会话数", limit);
+    field(text("Maximum recent conversations"), limit);
     const days = el("select");
     for (const value of [1, 3, 7, 14, 30, 90, 0]) {
-      const option = el("option", "", value ? `${value} 天` : "不限时间");
+      const option = el("option", "", value ? text("$1 days", value) : text("No time limit"));
       option.value = String(value); days.append(option);
     }
     days.value = String(options.days);
     days.addEventListener("change", () => { options.days = Number(days.value); save(); });
-    field("最近时间范围", days);
+    field(text("Recent time window"), days);
     const animations = el("input"); animations.type = "checkbox"; animations.checked = options.animations;
     animations.addEventListener("change", () => { options.animations = animations.checked; save(); });
-    field("启用动画（同时遵循系统减少动态效果设置）", animations);
+    field(text("Enable animations (also respects reduced motion)"), animations);
   }
   window.freehandQuickSwitcher = { shortcuts, titles, actions, settings };
   addEventListener("freehand-state", sync);

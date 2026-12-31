@@ -21,7 +21,7 @@ def language(page, tag):
 
 
 @pytest.mark.parametrize("tag,expected", [
-    ("zh-CN", ["当前轮补充", "等待发送", "下一轮队列"]), ("en", ["This turn", "Pending", "Next turn"]),
+    ("zh-CN", ["当前轮补充", "等待发送", "下一轮队列"]), ("en", ["This turn", "Waiting to send", "Next turn"]),
 ])
 def test_mixed_messages_have_distinct_labels_and_keep_icons(page, tag, expected):
     language(page, tag)

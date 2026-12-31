@@ -4,20 +4,17 @@
   const outbox = document.getElementById("outbox");
   if (!outbox) return;
   function update() {
-    const chinese = document.documentElement.lang === "zh-CN";
     for (const row of outbox.querySelectorAll(".queued")) {
       const mode = row.dataset.mode;
       const lead = row.querySelector(".queue-lead");
       if (!lead) continue;
+      const { text: translate } = FreehandRecentSessions;
       const labels = mode === "steer"
-        ? ["当前轮补充", "This turn", "补充当前轮：等待模型读取，不保证立即生效。",
-          "For the current turn: waiting for the model to read it; not necessarily immediate."]
+        ? ["This turn", "For the current turn: waiting for the model to read it; not necessarily immediate."]
         : mode === "queue"
-          ? ["下一轮队列", "Next turn", "下一轮队列：当前轮结束后发送。",
-            "For the next turn: sent after the current turn finishes."]
-          : ["等待发送", "Pending", "等待发送；当前服务未提供消息类型。",
-            "Waiting to be sent; the service did not provide a message mode."];
-      const title = labels[chinese ? 2 : 3];
+          ? ["Next turn", "For the next turn: sent after the current turn finishes."]
+          : ["Waiting to send", "Waiting to be sent; the service did not provide a message mode."];
+      const title = translate(labels[1]);
       row.dataset.messageModeLabel = mode === "steer" || mode === "queue" ? mode : "unknown";
       let text = lead.querySelector(".message-mode-label");
       if (!text) {
@@ -25,7 +22,7 @@
         for (const child of [...lead.childNodes]) if (child.nodeType === Node.TEXT_NODE) child.remove();
         text = document.createElement("span"); text.className = "message-mode-label"; lead.append(text);
       }
-      const label = labels[chinese ? 0 : 1];
+      const label = translate(labels[0]);
       if (text.textContent !== label) text.textContent = label;
       if (lead.title !== title) lead.title = title;
     }

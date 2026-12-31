@@ -70,7 +70,10 @@ Tests: `uv run --extra dev pytest -q tests/test_web_quick_switcher.py --require-
 The existing outbox now distinguishes **This turn** (Enter, steer) from **Next turn** (Cmd/Ctrl+Enter, queue).
 In Chinese these labels are **当前轮补充** and **下一轮队列**. Every row retains its type when the list is expanded;
 hover the label for the delivery-timing explanation. This-turn delivery is not guaranteed to be immediate.
-Legacy services that omit the mode show **Pending**, rather than guessing a delivery mode.
+Legacy services that omit the mode show **Waiting to send**, rather than guessing a delivery mode.
 
 This display-only extension lives in `web/message-modes.js` and `web/message-modes.css`, observes the existing outbox
 and follows language changes. It does not change the server queues, send shortcuts, model input or withdrawal behavior.
+
+Extension labels use the existing English/Chinese source catalog and shared translation helper. Other language packs
+reuse existing translations where available; the newly introduced keys use English fallbacks pending translation.

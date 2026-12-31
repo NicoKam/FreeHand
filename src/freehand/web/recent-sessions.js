@@ -1,6 +1,10 @@
 // Navigation policy stays independent of the page and can be exercised without a browser.
 "use strict";
 const FreehandRecentSessions = (() => {
+  function text(key, ...values) {
+    const translated = globalThis.freehandI18n?.translate(key) || key;
+    return translated.replace(/\$(\d+)/g, (_, index) => String(values[Number(index) - 1] ?? ""));
+  }
   const defaults = { limit: 12, days: 7, animations: true };
   function preferences(value = {}) {
     return { limit: Number.isInteger(value.limit) ? Math.max(2, Math.min(50, value.limit)) : defaults.limit,
@@ -65,16 +69,18 @@ const FreehandRecentSessions = (() => {
     }
   }
   function indicator({ question = false, running = false, children = 0, unread = false } = {}) {
-    const childLabel = children > 0 ? `${children} 个子代理运行中` : "";
+    const childLabel = children > 0 ? text("$1 subagents running", children) : "";
     const state = question ? "warning" : running || children > 0 ? "running" : unread ? "unread" : "idle";
-    const primary = question ? "等待回答" : running ? "运行中" : childLabel || (unread ? "已完成，未读" : "空闲");
+    const primary = question ? text("Waiting for answer") : running ? text("Running")
+      : childLabel || (unread ? text("Completed, unread") : text("Idle"));
     return { state, label: childLabel && primary !== childLabel ? `${primary} · ${childLabel}` : primary };
   }
   function relativeTime(at, now = Date.now()) {
     if (!Number.isFinite(at) || !Number.isFinite(new Date(at).getTime())) return "";
     const minutes = Math.floor(Math.max(0, now - at) / 60000);
-    return minutes < 1 ? "刚刚" : minutes < 60 ? `${minutes} 分钟前`
-      : minutes < 1440 ? `${Math.floor(minutes / 60)} 小时前` : `${Math.floor(minutes / 1440)} 天前`;
+    return minutes < 1 ? text("Just now")
+      : minutes < 60 ? text("$1 minutes ago", minutes)
+      : minutes < 1440 ? text("$1 hours ago", Math.floor(minutes / 60)) : text("$1 days ago", Math.floor(minutes / 1440));
   }
-  return { Recent, defaults, preferences, indicator, relativeTime };
+  return { Recent, defaults, preferences, indicator, relativeTime, text };
 })();
