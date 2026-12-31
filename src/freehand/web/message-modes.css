@@ -1,0 +1,10 @@
+/* Every row needs its own type label, even when a mixed queue is expanded. */
+#outbox .queued[data-message-mode-label] + .queued[data-message-mode-label] .queue-lead { display: inline-flex; }
+#outbox .queued[data-message-mode-label] + .queued[data-message-mode-label]::before { display: none; }
+#outbox .queued[data-message-mode-label="steer"] .message-mode-label { color: var(--accent); }
+#outbox .queued[data-message-mode-label="queue"] .message-mode-label { color: var(--muted); }
+@media (max-width: 600px) {
+  #outbox .queued[data-message-mode-label] { flex-wrap: wrap; }
+  #outbox .queued[data-message-mode-label] .queue-lead { gap: 4px; }
+  #outbox .queued[data-message-mode-label] .queue-lead::after { margin-left: 0; }
+}

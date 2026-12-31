@@ -64,3 +64,13 @@ Run from the source checkout with `uv run freehand web`. An already installed de
 are not changed by this checkout; use this source server or rebuild the desktop separately.
 
 Tests: `uv run --extra dev pytest -q tests/test_web_quick_switcher.py --require-browser`.
+
+## Visible message modes
+
+The existing outbox now distinguishes **This turn** (Enter, steer) from **Next turn** (Cmd/Ctrl+Enter, queue).
+In Chinese these labels are **当前轮补充** and **下一轮队列**. Every row retains its type when the list is expanded;
+hover the label for the delivery-timing explanation. This-turn delivery is not guaranteed to be immediate.
+Legacy services that omit the mode show **Pending**, rather than guessing a delivery mode.
+
+This display-only extension lives in `web/message-modes.js` and `web/message-modes.css`, observes the existing outbox
+and follows language changes. It does not change the server queues, send shortcuts, model input or withdrawal behavior.
