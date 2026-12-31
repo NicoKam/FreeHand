@@ -17,9 +17,10 @@ The workflow uses the repository's built-in `GITHUB_TOKEN`, with contents and pu
 no personal access token or local credentials are stored. Repository Actions settings must allow GitHub Actions to
 create pull requests. This permission is enabled when configuring the workflow in this fork.
 
-GitHub does not trigger ordinary PR CI from PRs created/updated with `GITHUB_TOKEN`. The sync run executes core checks
-itself; to run the complete cross-platform and browser CI, **close and reopen the PR as a person** after its latest
-update, then wait for CI before merging. Merging as a person also triggers main CI.
+The sync run executes core checks itself. GitHub-token PRs may require manual workflow approval, or may not trigger
+ordinary PR CI. For complete cross-platform and browser CI, **approve a pending run** in Actions; if no run appears,
+**close and reopen the PR as a person** after its latest update. Wait for CI before merging.
+Merging as a person also triggers main CI.
 
 GitHub can disable schedules in public repositories after 60 days without repository activity. If needed, re-enable
 this workflow in Actions. Scheduled sync changes only the remote source: it does not update your local checkout or

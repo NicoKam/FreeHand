@@ -62,7 +62,7 @@ jobs:
               --title 'Sync microsoft/FreeHand main' \
               --body 'Merge upstream main while retaining fork customizations. Syntax, lint and core tests passed
           on the merged tree before publishing. Please review and merge; this workflow never updates main directly.
-          GitHub-token PRs do not trigger ordinary PR workflows: close and reopen this PR as a person to run
+          Approve pending PR workflows, or close and reopen this PR as a person if no CI run appears, to run
           the full cross-platform/browser CI before merging. Conflicts or failed tests stop publication.')
           fi
           printf '## Upstream sync PR\n\n%s\n' "$url" >> "$GITHUB_STEP_SUMMARY"
