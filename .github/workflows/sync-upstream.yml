@@ -1,0 +1,68 @@
+name: Sync upstream
+
+on:
+  schedule:
+    - cron: '23 2 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sync-upstream
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    if: github.repository == 'NicoKam/FreeHand'
+    permissions:
+      contents: write
+      pull-requests: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SYNC_BRANCH: automation/sync-upstream
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Fetch upstream and prepare a safe merge
+        id: prepare
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git remote add upstream https://github.com/microsoft/FreeHand.git
+          git fetch upstream main
+          python .github/scripts/sync_upstream.py
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        if: steps.prepare.outputs.changed == 'true'
+        with:
+          node-version: '22'
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6
+        if: steps.prepare.outputs.changed == 'true'
+      - name: Verify the merged tree before publishing
+        if: steps.prepare.outputs.changed == 'true'
+        run: |
+          uv sync --locked --extra dev --python 3.10
+          uv run --no-sync pyflakes src tests .github/scripts
+          for file in desktop/*.js src/freehand/web/*.js; do node --check "$file"; done
+          uv run --no-sync python .github/scripts/ci.py parallel --shards 3 -- \
+            uv run --no-sync pytest -q --suite=core
+      - name: Publish or update the sync pull request
+        if: steps.prepare.outputs.changed == 'true'
+        run: |
+          expected=$(git rev-parse --verify "refs/remotes/origin/$SYNC_BRANCH" 2>/dev/null || true)
+          git push --force-with-lease="refs/heads/$SYNC_BRANCH:$expected" origin "HEAD:refs/heads/$SYNC_BRANCH"
+          url=$(gh pr list --repo "$GITHUB_REPOSITORY" --base main --head "$SYNC_BRANCH" \
+            --state open --json url --jq '.[0].url // empty')
+          if [ -z "$url" ]; then
+            url=$(gh pr create --repo "$GITHUB_REPOSITORY" --base main --head "$SYNC_BRANCH" \
+              --title 'Sync microsoft/FreeHand main' \
+              --body 'Merge upstream main while retaining fork customizations. Syntax, lint and core tests passed
+          on the merged tree before publishing. Please review and merge; this workflow never updates main directly.
+          GitHub-token PRs do not trigger ordinary PR workflows: close and reopen this PR as a person to run
+          the full cross-platform/browser CI before merging. Conflicts or failed tests stop publication.')
+          fi
+          printf '## Upstream sync PR\n\n%s\n' "$url" >> "$GITHUB_STEP_SUMMARY"
